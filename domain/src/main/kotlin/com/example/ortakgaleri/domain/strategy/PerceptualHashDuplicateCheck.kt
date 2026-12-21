@@ -74,7 +74,7 @@ class PerceptualHashDuplicateCheck(
         private const val LOW = 8
         private const val BITS = LOW * LOW - 1 // 63 AC coefficients
 
-        private val COS: Array<Array<Double>> = Array(LOW) { frequency ->
+        private val COS: Array<DoubleArray> = Array(LOW) { frequency ->
             DoubleArray(TARGET) { sample ->
                 cos((2.0 * sample + 1.0) * frequency * PI / (2.0 * TARGET))
             }
