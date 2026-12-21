@@ -1,0 +1,73 @@
+name: Android CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Superseded runs on the same branch are cancelled to save minutes.
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Test + debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # Verifies that the committed gradle/wrapper/gradle-wrapper.jar matches the
+      # distribution declared in gradle-wrapper.properties (supply-chain safety).
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      # Reads the Gradle version from the committed wrapper; no explicit version needed.
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # Safety net only: the executable bit is already committed with the wrapper
+      # (git update-index --chmod=+x gradlew). Windows checkouts can drop it.
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Unit tests (:domain + :app)
+        run: ./gradlew test --stacktrace
+
+      - name: Assemble debug APK
+        run: ./gradlew assembleDebug --stacktrace
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            domain/build/reports/tests/
+            domain/build/test-results/
+            app/build/reports/tests/
+            app/build/test-results/
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Upload debug APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-debug
+          path: app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

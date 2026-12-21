@@ -1,0 +1,554 @@
+@startuml class-transfer
+' Ortak Galeri — transfer katmanı: Decorator + Strategy + Proxy; esnek fazda Command
+' Sınıf adları koddaki gerçek sınıflarla birebir aynıdır.
+
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide empty members
+
+' ============================================================
+' Domain portları
+' ============================================================
+package "domain/port" {
+
+  interface MediaUploader <<Component>> {
+    +upload(request: UploadRequest): MediaUploadResult
+  }
+
+  class UploadRequest <<ValueObject>> {
+    +mediaId: String
+    +spaceId: String
+    +name: String
+    +mimeType: String
+    +uploadedBy: String?
+    +uploadedAt: Instant
+    +bytes: ByteArray
+  }
+
+  class MediaUploadResult <<ValueObject>> {
+    +mediaId: String
+    +storageKey: String
+    +sizeBytes: Long
+    +sha256: String?
+    +exif: Map<String, String>
+    +thumbnailBytes: ByteArray?
+    +thumbnailKey: String?
+  }
+
+  interface "MediaStorage" as DomainMediaStorage <<Subject>> {
+    +upload(key: String, bytes: ByteArray): String
+    +download(key: String): ByteArray
+    +delete(key: String)
+    +exists(key: String): Boolean
+  }
+
+  interface ExifReader <<Port>> {
+    +read(bytes: ByteArray): Map<String, String>
+  }
+
+  interface Clock <<Port>> {
+    +now(): Instant
+  }
+
+  interface IdGenerator <<Port>> {
+    +newId(): String
+  }
+
+  interface CommandScheduler <<Port>> {
+    +schedule(commandId: String)
+    +cancel(commandId: String)
+  }
+}
+
+' ============================================================
+' Strategy: StoragePolicy
+' ============================================================
+package "domain/strategy" {
+
+  interface StoragePolicy <<Strategy>> {
+    +bucket: String
+    +expiresAt(uploadedAt: Instant, space: Space): Instant?
+    +eventExpiresAt(end: Instant): Instant?
+  }
+
+  class TemporaryPolicy <<ConcreteStrategy>> {
+    +bucket: String = "temporary"
+    +expiresAt(uploadedAt: Instant, space: Space): Instant?
+    +eventExpiresAt(end: Instant): Instant?
+    +{static} FOLDER_TTL: Duration = 72h
+    +{static} EVENT_GRACE: Duration = 24h
+  }
+
+  class PermanentArchive <<ConcreteStrategy>> {
+    +bucket: String = "permanent"
+    +expiresAt(uploadedAt: Instant, space: Space): Instant?
+    +eventExpiresAt(end: Instant): Instant?
+  }
+
+  enum AccessAction {
+    UPLOAD
+    DELETE
+    DOWNLOAD
+    MANAGE_MEMBERS
+    CREATE_EVENT
+  }
+
+  class AccessControlPolicy <<Policy>> {
+    +canPerform(role: Role, action: AccessAction): Boolean
+    +canUpload(role: Role, state: EventState?): Boolean
+    +canDownload(role: Role, state: EventState?): Boolean
+    +canDelete(role: Role): Boolean
+    +canManageMembers(role: Role): Boolean
+    +canCreateEvent(role: Role): Boolean
+    +requireUpload(role: Role, state: EventState?)
+    +requireDownload(role: Role, state: EventState?)
+    +requireDelete(role: Role)
+    +require(role: Role, action: AccessAction)
+  }
+
+  class AccessDeniedException <<Exception>> {
+    +action: AccessAction
+    +role: Role
+  }
+}
+
+' ============================================================
+' Use case, repository ve domain gözlemci
+' ============================================================
+package "domain/usecase" {
+
+  class UploadMediaUseCase <<Facade / UseCase>> {
+    -idGenerator: IdGenerator
+    -clock: Clock
+    -uploader: MediaUploader
+    -storagePolicy: StoragePolicy
+    -mediaRepository: MediaRepository
+    -channel: Subject<FolderEvent>?
+    +execute(space: Space, name: String, bytes: ByteArray,\nmimeType: String, uploadedBy: String?): UploadedMedia
+  }
+
+  class UploadedMedia <<Result>> {
+    +media: MediaItem
+    +expiresAt: Instant?
+  }
+}
+
+package "domain/repository" {
+  interface MediaRepository <<Repository>> {
+    +save(media: MediaItem, spaceId: String)
+    +findById(mediaId: String): MediaItem?
+    +findBySpace(spaceId: String): List<MediaItem>
+    +delete(mediaId: String)
+  }
+}
+
+package "domain/observer" {
+  interface "Subject<FolderEvent>" as FolderSubject <<Subject>> {
+    +subscribe(observer: Observer<FolderEvent>): Subscription
+    +notifyObservers(event: FolderEvent)
+  }
+  class FolderChannel <<ConcreteSubject>>
+}
+
+' ============================================================
+' Decorator zinciri: Thumbnail(Exif(Checksum(Raw)))
+' ============================================================
+package "app/data/upload" {
+
+  class UploadPipeline <<Assembler / Object>> {
+    +{static} build(storage: MediaStorage,\nexifReader: ExifReader,\nthumbnailEncoder: ThumbnailEncoder,\nmaxThumbnailBytes: Int): MediaUploader
+    +{static} MAX_THUMBNAIL_BYTES: Int = 50 * 1024
+  }
+
+  class RawUploader <<ConcreteComponent>> {
+    -storage: MediaStorage
+    +upload(request: UploadRequest): MediaUploadResult
+    +{static} originalKey(spaceId: String, mediaId: String): String
+  }
+
+  class ChecksumUploader <<ConcreteDecorator>> {
+    -inner: MediaUploader
+    +upload(request: UploadRequest): MediaUploadResult
+  }
+
+  class ExifExtractingUploader <<ConcreteDecorator>> {
+    -inner: MediaUploader
+    -exifReader: ExifReader
+    +upload(request: UploadRequest): MediaUploadResult
+  }
+
+  class ThumbnailUploader <<ConcreteDecorator>> {
+    -inner: MediaUploader
+    -encoder: ThumbnailEncoder
+    -storage: MediaStorage
+    -maxThumbnailBytes: Int
+    +upload(request: UploadRequest): MediaUploadResult
+    +{static} thumbnailKey(originalStorageKey: String): String
+    +{static} DEFAULT_MAX_THUMBNAIL_BYTES: Int = 50 * 1024
+  }
+
+  interface ThumbnailEncoder <<Strategy>> {
+    +encode(originalBytes: ByteArray, maxBytes: Int): ByteArray?
+  }
+
+  class AndroidWebpThumbnailEncoder <<Adapter>> {
+    -maxDimension: Int
+    +encode(originalBytes: ByteArray, maxBytes: Int): ByteArray?
+  }
+
+  object Hashing <<Helper>> {
+    +{static} sha256Hex(bytes: ByteArray): String
+  }
+
+  class BackendMediaStorageAdapter <<Adapter>> {
+    -backend: BackendMediaStorage
+    +upload(key: String, bytes: ByteArray): String
+    +download(key: String): ByteArray
+    +delete(key: String)
+    +exists(key: String): Boolean
+    +{static} toMediaKey(key: String): MediaKey
+    +{static} guessContentType(key: String): String
+  }
+}
+
+package "app/platform" {
+  class ExifInterfaceReader <<Adapter>> {
+    +read(bytes: ByteArray): Map<String, String>
+    +readWithDiagnostics(bytes: ByteArray): ExifReadOutcome
+    +readFromUri(resolver: ContentResolver, uri: Uri, preferOriginal: Boolean): ExifUriReadResult
+  }
+}
+
+' ============================================================
+' Proxy: koruma ve virtual+caching
+' ============================================================
+package "app/data/proxy" {
+
+  class AccessControlProxy <<Proxy (Protection)>> {
+    -delegate: MediaStorage
+    +role: Role
+    +eventState: EventState?
+    -policy: AccessControlPolicy
+    +canUpload(): Boolean
+    +canDownload(): Boolean
+    +canDelete(): Boolean
+    +withRole(newRole: Role, newEventState: EventState?): AccessControlProxy
+    +upload(key: String, bytes: ByteArray): String
+    +download(key: String): ByteArray
+    +delete(key: String)
+    +exists(key: String): Boolean
+  }
+
+  class OriginalMediaProxy <<Proxy (Virtual + Caching)>> {
+    -storage: MediaStorage
+    -mediaCacheDao: MediaCacheDao
+    -clock: Clock
+    -rootDir: File
+    -partFileStore: PartFileStore
+    +thumbnail(media: MediaItem): ByteArray?
+    +original(media: MediaItem): ByteArray
+    +originalToFile(media: MediaItem, targetFile: File): File
+    +cachedOriginalFile(mediaId: String): File?
+    +cachedThumbnailFile(mediaId: String): File?
+    +evictOriginal(mediaId: String)
+    +evictThumbnail(mediaId: String)
+    +cleanupStaleParts(olderThanEpochMs: Long?): Int
+  }
+
+  class "OriginalMediaProxy.MediaIntegrityException" as MediaIntegrityException <<Exception>> {
+    +mediaId: String
+    +expectedSha256: String
+    +actualSha256: String
+  }
+}
+
+package "app/data/local" {
+  interface MediaCacheDao <<DAO>> {
+    +byId(mediaId: String): MediaCacheEntity?
+    +setThumbnail(mediaId: String, localPath: String, remoteKey: String?, updatedAtEpochMs: Long)
+    +setOriginalCached(mediaId: String, localPath: String, sha256: String, cachedAtEpochMs: Long, updatedAtEpochMs: Long)
+    +evictOriginal(mediaId: String, updatedAtEpochMs: Long)
+    +evictThumbnail(mediaId: String, updatedAtEpochMs: Long)
+  }
+
+  class PartFileStore <<Helper>> {
+    +rootDir: File
+    +partFileFor(finalFile: File): File
+    +begin(finalFile: File): File
+    +openPartOutput(partFile: File, append: Boolean): OutputStream
+    +commit(partFile: File, finalFile: File): File
+    +abort(partFile: File)
+    +cleanupStale(olderThanEpochMs: Long?): Int
+    +resolve(relativePath: String): File
+  }
+}
+
+package "app/data/backend" {
+  interface "MediaStorage" as BackendMediaStorage <<Backend Port>> {
+    +put(key: MediaKey, bytes: ByteArray, contentType: String, expiresAt: Instant?): StoredMedia
+    +get(key: MediaKey): ByteArray
+    +metadata(key: MediaKey): StoredMedia
+    +exists(key: MediaKey): Boolean
+    +delete(key: MediaKey): Boolean
+    +list(spaceId: String): List<StoredMedia>
+    +deleteExpired(): Int
+  }
+  class MediaKey <<ValueObject>> {
+    +spaceId: String
+    +mediaId: String
+  }
+  class StoredMedia <<ValueObject>> {
+    +key: MediaKey
+    +contentType: String
+    +sizeBytes: Long
+    +uploadedAt: Instant
+    +expiresAt: Instant?
+    +isExpired(now: Instant): Boolean
+  }
+}
+
+' ============================================================
+' Esnek faz: Command (F7 / F6-lite)
+' ============================================================
+package "domain/command (esnek faz)" as FlexDomain {
+  interface Command <<Command>> {
+    +id: String
+    +execute()
+    +cancel()
+  }
+
+  class CommandRecord <<Record>> {
+    +id: String
+    +type: String
+    +payload: String
+    +createdAt: Instant
+    +attempts: Int
+  }
+
+  interface CommandStore <<Store>> {
+    +save(record: CommandRecord)
+    +pending(): List<CommandRecord>
+    +remove(commandId: String)
+  }
+
+  interface CommandFactory <<Factory>> {
+    +create(record: CommandRecord): Command
+  }
+
+  class CommandQueue <<Invoker>> {
+    -store: CommandStore
+    -scheduler: CommandScheduler
+    +enqueue(record: CommandRecord)
+    +cancel(commandId: String)
+    +pending(): List<CommandRecord>
+  }
+}
+
+package "app/data/local (esnek faz)" as FlexLocal {
+  class RoomCommandStore <<Adapter>> {
+    +save(record: CommandRecord)
+    +pending(): List<CommandRecord>
+    +remove(commandId: String)
+  }
+}
+
+package "app/platform (esnek faz)" as FlexPlatform {
+  interface CommandExecutor <<Executor>> {
+    +execute(commandId: String)
+    +cancel(commandId: String)
+  }
+
+  class StoreCommandExecutor <<Executor Impl>> {
+    -store: CommandStore
+    -factory: CommandFactory
+    +execute(commandId: String)
+    +cancel(commandId: String)
+  }
+
+  class CommandWorker <<Worker>> {
+    +doWork(): Result
+    +{static} shouldRetry(failedAttempts: Int, maxAttempts: Int): Boolean
+  }
+
+  object CommandWorkerBridge <<Bridge>> {
+    +executor: CommandExecutor?
+  }
+
+  class WorkManagerScheduler <<Adapter>> {
+    +schedule(commandId: String)
+    +cancel(commandId: String)
+    +{static} uniqueWorkName(commandId: String): String
+  }
+}
+
+' ============================================================
+' İlişkiler — Decorator
+' ============================================================
+MediaUploader <|.. RawUploader
+MediaUploader <|.. ChecksumUploader
+MediaUploader <|.. ExifExtractingUploader
+MediaUploader <|.. ThumbnailUploader
+ChecksumUploader "1" o-- "1" MediaUploader : inner
+ExifExtractingUploader "1" o-- "1" MediaUploader : inner
+ThumbnailUploader "1" o-- "1" MediaUploader : inner
+RawUploader --> DomainMediaStorage : upload(key, bytes)
+ThumbnailUploader --> DomainMediaStorage : upload(thumbnailKey, bytes)
+ThumbnailUploader --> ThumbnailEncoder : encode(bytes, maxBytes)
+ExifExtractingUploader --> ExifReader : read(bytes)
+ChecksumUploader ..> Hashing : sha256Hex
+AndroidWebpThumbnailEncoder ..|> ThumbnailEncoder
+ExifInterfaceReader ..|> ExifReader
+UploadPipeline ..> RawUploader : build
+UploadPipeline ..> ChecksumUploader : build
+UploadPipeline ..> ExifExtractingUploader : build
+UploadPipeline ..> ThumbnailUploader : build
+UploadPipeline ..> DomainMediaStorage : inject
+UploadPipeline ..> ExifReader : inject
+UploadPipeline ..> ThumbnailEncoder : inject
+
+UploadMediaUseCase --> MediaUploader : upload(request)
+UploadMediaUseCase --> StoragePolicy : expiresAt(now, space)
+UploadMediaUseCase --> IdGenerator : newId()
+UploadMediaUseCase --> Clock : now()
+UploadMediaUseCase --> MediaRepository : save(pending) / save(media)
+UploadMediaUseCase ..> UploadRequest : oluşturur
+UploadMediaUseCase ..> UploadedMedia : döner
+UploadMediaUseCase --> FolderSubject : notifyObservers(MediaAdded)?\n(opsiyonel channel)
+FolderChannel ..|> FolderSubject
+
+' ============================================================
+' İlişkiler — Strategy
+' ============================================================
+StoragePolicy <|.. TemporaryPolicy
+StoragePolicy <|.. PermanentArchive
+TemporaryPolicy ..> FolderSpace : expiresAt = uploadedAt + 72h
+TemporaryPolicy ..> EventSpace : expiresAt = schedule.end + 24h
+PermanentArchive ..> FolderSpace : expiresAt = null
+PermanentArchive ..> EventSpace : expiresAt = null
+
+' ============================================================
+' İlişkiler — Proxy / Adapter
+' ============================================================
+DomainMediaStorage <|.. AccessControlProxy
+DomainMediaStorage <|.. BackendMediaStorageAdapter
+AccessControlProxy "1" o-- "1" DomainMediaStorage : delegate
+AccessControlProxy --> AccessControlPolicy : policy
+AccessControlProxy ..> AccessDeniedException : fırlatır
+AccessControlPolicy ..> AccessAction
+AccessControlProxy ..> Role
+AccessControlProxy ..> EventState
+BackendMediaStorageAdapter "1" o-- "1" BackendMediaStorage : backend
+BackendMediaStorage ..> MediaKey
+BackendMediaStorage ..> StoredMedia
+
+OriginalMediaProxy "1" o-- "1" DomainMediaStorage : storage
+OriginalMediaProxy --> MediaCacheDao : byId / setThumbnail / setOriginalCached / evict
+OriginalMediaProxy --> PartFileStore : begin / commit / abort
+OriginalMediaProxy --> Clock : now()
+OriginalMediaProxy ..> Hashing : sha256Hex (bütünlük)
+OriginalMediaProxy ..> MediaIntegrityException : fırlatır
+
+' ============================================================
+' İlişkiler — Command (esnek faz)
+' ============================================================
+CommandQueue --> CommandStore : save / pending / remove
+CommandQueue --> CommandScheduler : schedule / cancel
+CommandFactory ..> CommandRecord : kayıttan üretir
+CommandFactory ..> Command : döner
+RoomCommandStore ..|> CommandStore
+StoreCommandExecutor ..|> CommandExecutor
+StoreCommandExecutor --> CommandStore : pending / remove
+StoreCommandExecutor --> CommandFactory : create
+CommandWorker --> CommandWorkerBridge : executor
+CommandWorkerBridge --> CommandExecutor : execute / cancel
+WorkManagerScheduler ..|> CommandScheduler
+WorkManagerScheduler ..> CommandWorker : enqueueUniqueWork
+WorkManagerScheduler ..> CommandWorkerBridge : executor atar
+RoomCommandStore ..> CommandRecord
+
+' ============================================================
+' Notlar
+' ============================================================
+note top of MediaUploader
+  «Component»: tek yükleme arayüzü (domain/port).
+  Zincir sırası (UploadPipeline.build):
+  ThumbnailUploader(ExifExtractingUploader(ChecksumUploader(RawUploader(storage))))
+  Yani Thumbnail(Exif(Checksum(Raw))).
+end note
+
+note right of ChecksumUploader
+  «ConcreteDecorator»: orijinal baytlardan SHA-256 üretir.
+  Hashing.sha256Hex(request.bytes) sonucu MediaUploadResult.sha256'ya yazılır.
+  İdempotens: istemci üretimli mediaId + SHA-256.
+end note
+
+note right of ExifExtractingUploader
+  «ConcreteDecorator»: ExifReader ile EXIF'i (Map<String,String>)
+  okur, sonuca ekler. Orijinal baytları değiştirmez/yazmaz;
+  okuma hatasında boş map ile devam eder.
+end note
+
+note right of ThumbnailUploader
+  «ConcreteDecorator»: ThumbnailEncoder ile ≤ ~50 KB WebP üretir,
+  ayrı anahtarla (`<originalKey>.thumb.webp`) MediaStorage'a yükler.
+  Üretim/yükleme başarısızsa orijinal yükleme yine başarılı kalır.
+end note
+
+note bottom of RawUploader
+  «ConcreteComponent»: orijinal baytları DEĞİŞTİRMEDEN
+  `spaces/<spaceId>/originals/<mediaId>` anahtarına yazar.
+end note
+
+note bottom of UploadPipeline
+  Retry burada YOKTUR; RetryUploader yazılmaz.
+  Retry yalnızca WorkManager + CommandWorker'dadır:
+  Result.retry() + runAttemptCount/maxAttempts sınırı.
+end note
+
+note bottom of StoragePolicy
+  «Strategy»: bucket ve expiresAt(uploadedAt, space).
+  TemporaryPolicy: FolderSpace → uploadedAt + 72h;
+  EventSpace → schedule.end + 24h (eventExpiresAt(end)).
+  PermanentArchive: null → asla silinmez.
+  K-1: silme kararının tek otoritesi budur.
+  newEventSchedule() uzantısı EventSchedule.expiresAt'i aynı politikadan üretir.
+end note
+
+note right of AccessControlProxy
+  «Proxy (Protection)»: DomainMediaStorage'ı sarar; Role + EventState?
+  AccessControlPolicy ile upload/download/delete denetimi yapar.
+  ADMIN: tümü; UPLOADER: upload+download; VIEWER: yalnızca download.
+  Gerçek güvenlik değildir: istemci tarafı UX + tasarım örneği;
+  sunucuda RLS/policy gerekir (§10). exists() engellenmez.
+end note
+
+note right of OriginalMediaProxy
+  «Proxy (Virtual + Caching)»: MediaStorage portunu sarar.
+  thumbnail() yalnızca thumbnail'ı (önbellekten veya thumbnailKey'den)
+  indirir; orijinali tetiklemez. original() isteğe bağlıdır:
+  önbellekte geçerli (SHA-256 uyumlu) kopya varsa döner,
+  yoksa indirir, SHA-256 doğrular ve .part → commit ile önbelleğe yazar.
+  MediaCacheDao meta veriyi, PartFileStore dosyaları yönetir.
+end note
+
+note bottom of PartFileStore
+  .part dosyasına yaz → başarıda atomik rename/commit.
+  İptal/hata abort() ile .part'ı siler; cleanupStale() bayatları temizler.
+  MediaStoreGalleryWriter da yazma sırasında IS_PENDING kullanır.
+end note
+
+note bottom of FlexDomain
+  «Esnek faz»: F7 (swipe ile indirme) ve F6-lite (2 dk iptal penceresi)
+  için Command altyapısı. Somut komut sınıfları (ör. DownloadCommand /
+  UploadCommand) henüz kodda yoktur; bu arayüzler esnek fazda uygulanır.
+  Asgari teslimde kullanılmaz; retry kuralı yine yalnızca WorkManager'dadır.
+end note
+
+note bottom of BackendMediaStorageAdapter
+  «Adapter»: backend ailesinin suspend `MediaStorage` arayüzünü
+  domain'in senkron `MediaStorage` portuna bağlar. Anahtar eşlemesi:
+  `spaces/<spaceId>/originals/<mediaId>` ↔ MediaKey(spaceId, mediaId).
+  Domain çağrıları backend'in suspend API'sine runBlocking ile köprülenir.
+end note
+
+@enduml

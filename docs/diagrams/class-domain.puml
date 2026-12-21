@@ -1,0 +1,334 @@
+@startuml class-domain
+' Ortak Galeri — domain sınıf diyagramı: Composite + State + Observer (T1.1 / G1.1)
+' Sınıf adları koddaki gerçek sınıflarla birebir aynıdır:
+'   domain/src/main/kotlin/com/example/ortakgaleri/domain/**
+
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide empty members
+
+package "domain/model" {
+
+  interface GalleryNode <<Composite>> {
+    +id: String
+    +name: String
+    +mediaCount(): Int
+    +totalSizeBytes(): Long
+  }
+
+  class Album <<Composite>> {
+    +id: String
+    +name: String
+    +children: List<GalleryNode>
+    +mediaCount(): Int
+    +totalSizeBytes(): Long
+    +withChild(child: GalleryNode): Album
+    +withChildren(children: List<GalleryNode>): Album
+    +childById(childId: String): GalleryNode?
+  }
+
+  class MediaItem <<Leaf>> {
+    +id: String
+    +name: String
+    +sizeBytes: Long
+    +mimeType: String
+    +storageKey: String
+    +thumbnailKey: String?
+    +uploadedAt: Instant
+    +uploadedBy: String?
+    +spaceId: String?
+    +width: Int
+    +height: Int
+    +sha256: String?
+    +exif: Map<String, String>
+    +mediaCount(): Int
+    +totalSizeBytes(): Long
+  }
+
+  interface Space <<sealed>> {
+    +id: String
+    +name: String
+  }
+
+  class FolderSpace <<ConcreteSpace>> {
+    +id: String
+    +name: String
+    +parentId: String?
+  }
+
+  class EventSpace <<ConcreteSpace>> {
+    +id: String
+    +name: String
+    +schedule: EventSchedule
+  }
+
+  class Event <<Entity>> {
+    +id: String
+    +name: String
+    +schedule: EventSchedule
+    +state: EventState
+    +ownerId: String?
+    +inviteCode: String?
+    +toSpace(): EventSpace
+  }
+
+  class EventSchedule <<ValueObject>> {
+    +start: Instant
+    +end: Instant
+    +expiresAt: Instant?
+    +isExpired(now: Instant): Boolean
+    +isStarted(now: Instant): Boolean
+    +isEnded(now: Instant): Boolean
+  }
+
+  class Member <<Entity>> {
+    +id: String
+    +displayName: String
+    +role: Role
+    +isGuest: Boolean
+  }
+
+  enum Role {
+    ADMIN
+    UPLOADER
+    VIEWER
+  }
+}
+
+package "domain/state" {
+
+  abstract class EventState <<State>> {
+    +canUpload(): Boolean
+    +canDownload(): Boolean
+    +advance(now: Instant, schedule: EventSchedule): EventState
+    +{static} initial(): EventState
+    +{static} resolve(now: Instant, schedule: EventSchedule): EventState
+  }
+
+  class Scheduled <<object / ConcreteState>> {
+    +canUpload(): Boolean = false
+    +canDownload(): Boolean = false
+    +advance(now: Instant, schedule: EventSchedule): EventState
+  }
+
+  class Active <<object / ConcreteState>> {
+    +canUpload(): Boolean = true
+    +canDownload(): Boolean = true
+    +advance(now: Instant, schedule: EventSchedule): EventState
+  }
+
+  class Ended <<object / ConcreteState>> {
+    +canUpload(): Boolean = false
+    +canDownload(): Boolean = true
+    +advance(now: Instant, schedule: EventSchedule): EventState
+  }
+
+  class Expired <<object / ConcreteState>> {
+    +canUpload(): Boolean = false
+    +canDownload(): Boolean = false
+    +advance(now: Instant, schedule: EventSchedule): EventState
+  }
+}
+
+package "domain/observer" {
+
+  interface "Observer<T>" as Observer <<Observer>> {
+    +onEvent(event: T)
+  }
+
+  interface Subscription <<Subscription>> {
+    +unsubscribe()
+  }
+
+  interface "Subject<T>" as Subject <<Subject>> {
+    +subscribe(observer: Observer<T>): Subscription
+    +notifyObservers(event: T)
+  }
+
+  class FolderChannel <<ConcreteSubject>> {
+    -observers: CopyOnWriteArrayList<Observer<FolderEvent>>
+    +subscribe(observer: Observer<FolderEvent>): Subscription
+    +notifyObservers(event: FolderEvent)
+    +subscriberCount(): Int
+  }
+
+  interface FolderEvent <<DomainEvent>> {
+    +folderId: String
+  }
+
+  class MediaAdded <<Nested Event>> {
+    +folderId: String
+    +media: MediaItem
+  }
+
+  class MediaRemoved <<Nested Event>> {
+    +folderId: String
+    +mediaId: String
+  }
+
+  class ReactionAdded <<Nested Event>> {
+    +folderId: String
+    +mediaId: String
+    +reaction: String
+    +memberId: String?
+  }
+}
+
+package "domain/usecase" {
+
+  class EventLifecycleService <<Context>> {
+    -clock: Clock
+    -eventRepository: EventRepository
+    -notifier: EventNotifier
+    -sweeper: ExpireSweeper
+    +currentState(event: Event): EventState
+    +sync(event: Event): Event
+  }
+
+  class ReconcileEventsUseCase <<UseCase>> {
+    -eventRepository: EventRepository
+    -lifecycleService: EventLifecycleService
+    +reconcile(): List<Event>
+    +reconcile(eventId: String): Event?
+  }
+
+  class ExpireSweeper <<UseCase>> {
+    -clock: Clock
+    -mediaRepository: MediaRepository
+    -storage: MediaStorage
+    -policy: StoragePolicy
+    +sweep(space: Space): Int
+    +sweepAll(spaces: List<Space>): Int
+  }
+}
+
+package "domain/port" {
+  interface Clock <<Port>> {
+    +now(): Instant
+  }
+  interface EventNotifier <<Port>> {
+    +onStateChanged(event: Event, previous: EventState, current: EventState)
+  }
+  interface MediaStorage <<Port>> {
+    +upload(key: String, bytes: ByteArray): String
+    +download(key: String): ByteArray
+    +delete(key: String)
+    +exists(key: String): Boolean
+  }
+}
+
+package "domain/repository" {
+  interface EventRepository <<Repository>> {
+    +save(event: Event)
+    +findById(eventId: String): Event?
+    +findAll(): List<Event>
+  }
+  interface MediaRepository <<Repository>> {
+    +save(media: MediaItem, spaceId: String)
+    +findById(mediaId: String): MediaItem?
+    +findBySpace(spaceId: String): List<MediaItem>
+    +delete(mediaId: String)
+  }
+}
+
+package "domain/strategy" {
+  interface StoragePolicy <<Strategy>> {
+    +bucket: String
+    +expiresAt(uploadedAt: Instant, space: Space): Instant?
+    +eventExpiresAt(end: Instant): Instant?
+  }
+}
+
+' --- Composite ilişkileri ---
+GalleryNode <|.. Album
+GalleryNode <|.. MediaItem
+Album "1" o-- "*" GalleryNode : children
+Album ..> Album : withChild / withChildren\n(yeni kopya)
+Space <|.. FolderSpace
+Space <|.. EventSpace
+EventSpace "1" --> "1" EventSchedule : schedule
+Event "1" --> "1" EventSchedule : schedule
+Event --> EventState : state
+Event ..> EventSpace : toSpace()
+Member --> Role : role
+
+' --- State ilişkileri ---
+EventState <|-- Scheduled
+EventState <|-- Active
+EventState <|-- Ended
+EventState <|-- Expired
+EventLifecycleService ..> EventState : currentState / advance
+EventLifecycleService --> EventRepository : save
+EventLifecycleService --> EventNotifier : onStateChanged
+EventLifecycleService --> ExpireSweeper : sweep (Expired ise)
+ExpireSweeper ..> StoragePolicy : expiresAt(uploadedAt, space)
+ExpireSweeper --> MediaRepository : findBySpace / delete
+ExpireSweeper --> MediaStorage : delete(storageKey / thumbnailKey)
+ReconcileEventsUseCase --> EventRepository : findAll / findById
+ReconcileEventsUseCase --> EventLifecycleService : sync
+EventLifecycleService --> Clock : now()
+ExpireSweeper --> Clock : now()
+
+' --- Observer ilişkileri ---
+FolderChannel ..|> Subject
+Subject --> Observer : notifies
+FolderChannel ..> Subscription : subscribe(...) döndürür
+FolderChannel --> FolderEvent : notifyObservers(event)
+FolderEvent <|.. MediaAdded
+FolderEvent <|.. MediaRemoved
+FolderEvent <|.. ReactionAdded
+MediaAdded --> MediaItem : media
+MediaRemoved --> MediaItem : mediaId
+ReactionAdded --> MediaItem : mediaId
+
+' --- Notlar ---
+note bottom of Album
+  «Composite» immutable snapshot.
+  children savunma amaçlı toList() kopyasıdır; withChild/withChildren
+  yeni Album döner. Tek doğru kaynak repository + StateFlow'dur.
+end note
+
+note bottom of Space
+  sealed interface Space: FolderSpace (klasör) ve
+  EventSpace (etkinlik odası). Depolama politikası Space'te alan
+  olarak tutulmaz; DI'da seçilmesi hedeflenir (bağlama henüz yok,
+  bkz. class-transfer.puml).
+end note
+
+note bottom of EventState
+  «State» saf: Clock enjekte edilmez; now parametredir, yan etki yoktur.
+  Scheduled: canUpload=false, canDownload=false
+  Active:    canUpload=true,  canDownload=true
+  Ended:     canUpload=false, canDownload=true (salt-okunur)
+  Expired:   canUpload=false, canDownload=false (erişim kapalı; SİLME YAPMAZ)
+  expiresAt == null (PermanentArchive) → Expired hiç olmaz, Ended'da kalır.
+  Sınırlar kapsayıcıdır: başlangıçta Active, bitişte Ended, expiresAt'te Expired.
+end note
+
+note bottom of FolderChannel
+  «ConcreteSubject»: subscribe/notifyObservers; CopyOnWriteArrayList
+  sayesinde bildirim sırasında abone ekleme/çıkarma güvenlidir.
+  Yayılan olaylar: MediaAdded, MediaRemoved, ReactionAdded.
+end note
+
+note top of Observer
+  «Observer»: tek metotlu fun interface; testlerde lambda aboneler
+  (galeri listesi ve rozet sayacı) kullanılır. UI adaptörü olan
+  Subject.asFlow() (callbackFlow + awaitClose) :app/presentation
+  katmanında Faz 3'te eklenecek; şu an kodda ViewModel/asFlow yok.
+end note
+
+note left of EventLifecycleService
+  «Context»: durum geçişini orkestre eder. sync() geçişte EventRepository.save
+  ve EventNotifier.onStateChanged çağırır; sonuç Expired ise ExpireSweeper.sweep
+  tetiklenir. EventState sınıfları yalnızca saf hesap yapar.
+end note
+
+note right of ExpireSweeper
+  K-1: silme kararının tek otoritesi StoragePolicy.expiresAt'tir.
+  expiresAt == null olan medya asla silinmez. Silme, storageKey varsa
+  orijinali ve thumbnailKey varsa thumbnail'ı MediaStorage.delete ile
+  kaldırır; ardından MediaRepository.delete çağırır.
+end note
+
+@enduml

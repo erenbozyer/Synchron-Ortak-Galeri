@@ -1,0 +1,130 @@
+@startuml seq-event-end
+' Ortak Galeri — Etkinlik bitişi: uzlaştırma → State geçişi → bildirim → silme (K-1)
+' T1.4 / G1.1. Silme kararının tek otoritesi StoragePolicy.expiresAt'tir; EventState silmez.
+' Katılımcı adları koddaki gerçek sınıflarla aynıdır.
+
+autonumber
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+actor "Zamanlayıcı /\naçılış / ön plan\n(sistem)" as Timer
+participant "ReconcileEventsUseCase\n(«UseCase»)" as Reconcile
+participant "EventRepository\n(port)" as EventRepo
+participant "EventLifecycleService\n(«Context»)" as Lifecycle
+participant "Clock\n(port)" as Clock
+participant "«State»\nEventState" as State
+participant "EventNotifier\n(port)" as Notifier
+participant "ExpireSweeper\n(«UseCase»)" as Sweeper
+participant "MediaRepository\n(port)" as MediaRepo
+participant "«Strategy»\nStoragePolicy" as Policy
+participant "MediaStorage\n(domain port)" as Storage
+
+== 1. Uzlaştırma (açılış / ön plana dönüş) ==
+Timer -> Reconcile : reconcile()
+activate Reconcile
+Reconcile -> EventRepo : findAll()
+EventRepo --> Reconcile : List<Event>
+note right of Timer
+  Asıl doğruluk: uygulama açılışı ve ön plana dönüşte
+  ReconcileEventsUseCase.reconcile(). WorkManager periyodik işi
+  en az 15 dk aralıkla ve Doze gecikmeleriyle yalnızca en iyi çaba
+  yardımcısıdır. Bu repoda periyodik sweep işi bağlı değildir.
+end note
+
+loop her Event
+  Reconcile -> Lifecycle : sync(event)
+  activate Lifecycle
+  Lifecycle -> Clock : now()
+  Clock --> Lifecycle : now
+  Lifecycle -> State : event.state.advance(now, event.schedule)
+  note right of State
+    «State» saf hesap: yan etki yok, Clock enjekte edilmez.
+    Scheduled/Active için: isExpired(now) → Expired;
+    !now.isBefore(end) → Ended; !now.isBefore(start) → Active;
+    aksi halde mevcut durum. Ended yalnızca Expired'a geçer.
+    schedule.expiresAt daha önce aynı politikadan türetildi:
+    TemporaryPolicy → end + 24h; PermanentArchive → null.
+  end note
+  State --> Lifecycle : next: EventState
+
+  alt next != event.state (durum değişti)
+    Lifecycle -> Lifecycle : changed = event.copy(state = next)
+    Lifecycle -> EventRepo : save(changed)
+    EventRepo --> Lifecycle : ack
+    Lifecycle -> Notifier : onStateChanged(changed,\nprevious, next)
+    note right of Notifier
+      «Port»: EventNotifier (app/platform'de Android bildirimi
+      uygulaması henüz kodda yok; port olarak tanımlı).
+      Geçiş kalıcı kayda yazıldıktan sonra bildirilir.
+    end note
+    Notifier --> Lifecycle : ack
+  end
+
+  alt updated.state is Expired
+    Lifecycle -> Sweeper : sweep(updated.toSpace())
+    note right of Lifecycle
+      Expired yalnızca erişimi kapatır; silme kararı
+      aşağıdaki ExpireSweeper + StoragePolicy adımındadır.
+    end note
+  end
+  Lifecycle --> Reconcile : updated Event
+  deactivate Lifecycle
+end
+Reconcile --> Timer : List<Event> (uzlaştırılmış)
+deactivate Reconcile
+
+== 2. K-1 ayrıntısı: ExpireSweeper.sweep(space)\n(yukarıdaki sync çağrısının içi) ==
+Lifecycle -> Sweeper : sweep(updated.toSpace())
+activate Sweeper
+Sweeper -> Clock : now()
+Clock --> Sweeper : now
+Sweeper -> MediaRepo : findBySpace(space.id)
+MediaRepo --> Sweeper : List<MediaItem>
+
+loop her MediaItem
+  Sweeper -> Policy : expiresAt(media.uploadedAt, space)
+  note right of Policy
+    «Strategy»: space tipi → politika (DI'da tek nokta hedefi;
+    StoragePolicy bağlaması henüz kodda yok).
+    TemporaryPolicy: FolderSpace → uploadedAt + 72 saat;
+    EventSpace → space.schedule.end + 24 saat.
+    PermanentArchive: null (asla silinmez).
+  end note
+  Policy --> Sweeper : expiresAt: Instant?
+
+  alt expiresAt != null && !now.isBefore(expiresAt)
+    opt media.storageKey.isNotEmpty()
+      Sweeper -> Storage : delete(media.storageKey)
+      Storage --> Sweeper : ok
+    end
+    opt media.thumbnailKey != null
+      Sweeper -> Storage : delete(media.thumbnailKey)
+      Storage --> Sweeper : ok
+    end
+    Sweeper -> MediaRepo : delete(media.id)
+    MediaRepo --> Sweeper : ok
+  else expiresAt == null veya now < expiresAt
+    note right of Sweeper
+      PermanentArchive ise asla silinmez; etkinlik Ended'da kalır,
+      Expired olmaz. Süresi dolmayan dosyaya dokunulmaz.
+    end note
+  end
+end
+Sweeper --> Timer : silinen medya sayısı (Int)
+deactivate Sweeper
+
+note over Sweeper, Storage
+  K-1 özeti:
+  - TemporaryPolicy: FolderSpace uploadedAt+72h; EventSpace end+24h → silinir.
+  - PermanentArchive: expiresAt == null → asla silinmez.
+  - Expired yalnızca erişimi kapatır; silme yalnızca ExpireSweeper + StoragePolicy ile.
+  - ExpireSweeper.sweepAll(spaces) ve sweep(space) vardır; klasör taramasını
+    çağıran periyodik iş bu repoda henüz bağlı değildir.
+  - Gerçek backend'de silmenin asıl sahibi sunucu tarafıdır (cron/lifecycle);
+    istemci ExpireSweeper en iyi çaba yardımcısıdır (offline/demo).
+  - Kullanıcıların cihazlarına indirdiği kopyalar silinmez (§10).
+  - Silme sonrası FolderChannel.notifyObservers çağrısı bu akışta yoktur;
+    UI güncellemesi repository StateFlow/real-time ile Faz 3'te bağlanacak.
+end note
+
+@enduml

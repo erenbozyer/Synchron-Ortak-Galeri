@@ -1,0 +1,502 @@
+@startuml class-infra
+' Ortak Galeri — altyapı sınıf diyagramı: Abstract Factory + Adapter + contract testler (T1.3 / G1.1)
+' Sınıf adları koddaki gerçek sınıflarla birebir aynıdır.
+
+skinparam classAttributeIconSize 0
+skinparam shadowing false
+hide empty members
+
+' ============================================================
+' Domain portları
+' ============================================================
+package "domain/port" {
+
+  interface "MediaStorage" as DomainMediaStorage <<Port>> {
+    +upload(key: String, bytes: ByteArray): String
+    +download(key: String): ByteArray
+    +delete(key: String)
+    +exists(key: String): Boolean
+  }
+
+  interface ExifReader <<Port>> {
+    +read(bytes: ByteArray): Map<String, String>
+  }
+
+  interface ImageSampler <<Port>> {
+    +luma(media: MediaItem, targetSize: Int): LumaMatrix
+  }
+
+  interface Clock <<Port>> {
+    +now(): Instant
+  }
+
+  interface IdGenerator <<Port>> {
+    +newId(): String
+  }
+
+  interface CommandScheduler <<Port>> {
+    +schedule(commandId: String)
+    +cancel(commandId: String)
+  }
+}
+
+package "domain/model" {
+  interface GalleryNode <<Composite>>
+  class Album <<Composite>>
+  class MediaItem <<Leaf>>
+  class LumaMatrix <<ValueObject>>
+  interface Space <<sealed>>
+  class FolderSpace <<ConcreteSpace>>
+  class EventSpace <<ConcreteSpace>>
+}
+
+' ============================================================
+' Backend aileleri (Abstract Factory + Concrete Products)
+' ============================================================
+package "app/data/backend" {
+
+  interface BackendFactory <<AbstractFactory>> {
+    +familyName: String
+    +auth(): AuthService
+    +storage(): MediaStorage
+    +realtime(): RealtimeChannel
+    +remote(): RemoteDataSource
+  }
+
+  interface AuthService <<Product>> {
+    +signInAsGuest(displayName: String, sessionTtl: Duration): BackendSession
+    +currentSession(): BackendSession?
+    +signOut()
+  }
+
+  interface "MediaStorage" as BackendMediaStorage <<Product>> {
+    +put(key: MediaKey, bytes: ByteArray, contentType: String, expiresAt: Instant?): StoredMedia
+    +get(key: MediaKey): ByteArray
+    +metadata(key: MediaKey): StoredMedia
+    +exists(key: MediaKey): Boolean
+    +delete(key: MediaKey): Boolean
+    +list(spaceId: String): List<StoredMedia>
+    +deleteExpired(): Int
+  }
+
+  interface RealtimeChannel <<Product>> {
+    +publish(topic: String, payload: String)
+    +subscribe(topic: String): Flow<RealtimeEvent>
+  }
+
+  interface RemoteDataSource <<Product>> {
+    +upsert(record: RemoteMediaRecord)
+    +find(key: MediaKey): RemoteMediaRecord?
+    +listBySpace(spaceId: String): List<RemoteMediaRecord>
+    +remove(key: MediaKey): Boolean
+  }
+
+  class BackendSession <<ValueObject>> {
+    +userId: String
+    +displayName: String
+    +anonymous: Boolean
+    +issuedAt: Instant
+    +expiresAt: Instant
+    +isExpired(now: Instant): Boolean
+  }
+
+  class MediaKey <<ValueObject>> {
+    +spaceId: String
+    +mediaId: String
+  }
+
+  class StoredMedia <<ValueObject>> {
+    +key: MediaKey
+    +contentType: String
+    +sizeBytes: Long
+    +uploadedAt: Instant
+    +expiresAt: Instant?
+    +isExpired(now: Instant): Boolean
+  }
+
+  class MediaNotFoundException <<Exception>> {
+    +key: MediaKey
+  }
+
+  class RealtimeEvent <<ValueObject>> {
+    +topic: String
+    +payload: String
+    +publishedAt: Instant
+  }
+
+  class RemoteMediaRecord <<ValueObject>> {
+    +key: MediaKey
+    +displayName: String
+    +contentType: String
+    +sizeBytes: Long
+    +uploadedAt: Instant
+    +expiresAt: Instant?
+  }
+}
+
+package "app/data/backend/inmemory" {
+
+  class InMemoryBackendFactory <<ConcreteFactory>> {
+    +familyName: String = "inmemory"
+    +auth(): AuthService
+    +storage(): MediaStorage
+    +realtime(): RealtimeChannel
+    +remote(): RemoteDataSource
+  }
+
+  class InMemoryAuthService <<ConcreteProduct>>
+  class InMemoryMediaStorage <<ConcreteProduct>>
+  class InMemoryRealtimeChannel <<ConcreteProduct>>
+  class InMemoryRemoteDataSource <<ConcreteProduct>>
+}
+
+package "app/data/backend/localdisk" {
+
+  class LocalDiskBackendFactory <<ConcreteFactory>> {
+    +familyName: String = "localdisk"
+    +auth(): AuthService
+    +storage(): MediaStorage
+    +realtime(): RealtimeChannel
+    +remote(): RemoteDataSource
+  }
+
+  class LocalDiskAuthService <<ConcreteProduct>>
+  class LocalDiskMediaStorage <<ConcreteProduct>>
+  class LocalDiskRealtimeChannel <<ConcreteProduct>>
+  class LocalDiskRemoteDataSource <<ConcreteProduct>>
+  object DiskCodec <<Helper>>
+}
+
+' ============================================================
+' Adapter'lar: Android/backend API'leri → domain portları
+' ============================================================
+package "app/data/upload" {
+  class BackendMediaStorageAdapter <<Adapter>> {
+    -backend: BackendMediaStorage
+    +upload(key: String, bytes: ByteArray): String
+    +download(key: String): ByteArray
+    +delete(key: String)
+    +exists(key: String): Boolean
+    +{static} toMediaKey(key: String): MediaKey
+    +{static} guessContentType(key: String): String
+  }
+
+  interface ThumbnailEncoder <<Port / Strategy>> {
+    +encode(originalBytes: ByteArray, maxBytes: Int): ByteArray?
+  }
+
+  class AndroidWebpThumbnailEncoder <<Adapter>> {
+    -maxDimension: Int
+    +encode(originalBytes: ByteArray, maxBytes: Int): ByteArray?
+  }
+}
+
+package "app/platform" {
+
+  class ExifInterfaceReader <<Adapter>> {
+    +read(bytes: ByteArray): Map<String, String>
+  }
+
+  class BitmapImageSampler <<Adapter>> {
+    -storage: DomainMediaStorage
+    +luma(media: MediaItem, targetSize: Int): LumaMatrix
+  }
+
+  class MediaStoreGalleryWriter <<Adapter>> {
+    +writeOriginal(request: GalleryWriteRequest): GalleryWriteResult
+    +{static} ensureExtension(displayName: String, mimeType: String): String
+    +{static} sha256Hex(bytes: ByteArray): String
+    +{static} defaultRelativePath(album: String): String
+  }
+
+  class "MediaStoreGalleryWriter.GalleryIntegrityException" as GalleryIntegrityException <<Exception>> {
+  }
+
+  class "MediaStoreGalleryWriter.GalleryWriteRequest" as GalleryWriteRequest <<ValueObject>> {
+    +displayName: String
+    +mimeType: String
+    +bytes: ByteArray
+    +dateTaken: Instant?
+  }
+
+  class "MediaStoreGalleryWriter.GalleryWriteResult" as GalleryWriteResult <<ValueObject>> {
+    +uri: Uri
+    +displayName: String
+    +mimeType: String
+    +sizeBytes: Long
+    +sha256: String
+    +dateTakenEpochMs: Long
+  }
+
+  class WorkManagerScheduler <<Adapter>> {
+    +schedule(commandId: String)
+    +cancel(commandId: String)
+    +{static} uniqueWorkName(commandId: String): String
+  }
+
+  interface CommandExecutor <<Port / Executor>> {
+    +execute(commandId: String)
+    +cancel(commandId: String)
+  }
+
+  class StoreCommandExecutor <<Executor Impl>>
+  class CommandWorker <<Worker>>
+  object CommandWorkerBridge <<Bridge>>
+}
+
+' ============================================================
+' DI bağlamaları (Hilt) ve Room
+' ============================================================
+package "app/di" {
+  class AppModule <<Module>> {
+    +provideClock(): Clock
+    +provideIdGenerator(): IdGenerator
+    +provideExifReader(): ExifReader
+    +provideThumbnailEncoder(): ThumbnailEncoder
+  }
+  class BackendModule <<Module>> {
+    +provideBackendFactory(context: Context): BackendFactory
+    +provideAuthService(factory: BackendFactory): AuthService
+    +provideMediaStorage(factory: BackendFactory): BackendMediaStorage
+    +provideRealtimeChannel(factory: BackendFactory): RealtimeChannel
+    +provideRemoteDataSource(factory: BackendFactory): RemoteDataSource
+    +provideDomainMediaStorage(backend: BackendMediaStorage): DomainMediaStorage
+  }
+  class RoomModule <<Module>> {
+    +provideDatabase(context: Context): OrtakGaleriDatabase
+    +provideMediaCacheDao(database: OrtakGaleriDatabase): MediaCacheDao
+    +provideUploadRecordDao(database: OrtakGaleriDatabase): UploadRecordDao
+    +provideCommandDao(database: OrtakGaleriDatabase): CommandDao
+  }
+}
+
+package "app/data/local" {
+  class OrtakGaleriDatabase <<Room Database>>
+  interface MediaCacheDao <<DAO>>
+  interface UploadRecordDao <<DAO>>
+  interface CommandDao <<DAO>>
+}
+
+' ============================================================
+' Contract testleri (iki aileye de uygulanır)
+' ============================================================
+package "app/src/test/.../backend" as BackendTestPkg {
+
+  abstract class MediaStorageContractTest <<ContractTest>> {
+    #currentTime: Instant
+    #clock: () -> Instant
+    #createStorage(): BackendMediaStorage
+    +`upload then download returns the exact same bytes`()
+    +`metadata reports what was stored`()
+    +`empty payload and default content type are supported`()
+    +`stored bytes are isolated from caller-side mutation`()
+    +`missing key errors on read and reports absent on checks`()
+    +`delete of a missing key does not remove other objects`()
+    +`put with the same key is an idempotent upsert (no duplicate record)`()
+    +`delete removes the object and a second delete returns false`()
+    +`list returns only the requested space ordered by media id`()
+    +`same media id in different spaces does not collide`()
+    +`expired objects are deleted while fresh and permanent ones survive`()
+    +`expiry is inclusive at the exact expiresAt instant`()
+    +`expired object stays readable until the sweep deletes it`()
+    +`deleteExpired sweeps objects across all spaces`()
+  }
+
+  abstract class BackendFactoryContractTest <<ContractTest>> {
+    #currentTime: Instant
+    #clock: () -> Instant
+    #createFactory(): BackendFactory
+    +`factory reports a non-blank family name`()
+    +`factory returns the same service instance on repeated calls`()
+    +`guest sign in creates an anonymous session and sign out clears it`()
+    +`guest session expires after its ttl and expiry is inclusive`()
+    +`subscriber receives events published to its topic in order`()
+    +`events are delivered only to subscribers of the same topic`()
+    +`cancelled subscriber no longer receives events`()
+    +`remote upsert is idempotent and records are listed per space`()
+    +`services of one family work together end to end`()
+  }
+
+  class InMemoryMediaStorageContractTest <<Test>>
+  class LocalDiskMediaStorageContractTest <<Test>>
+  class InMemoryBackendFamilyContractTest <<Test>>
+  class LocalDiskBackendFamilyContractTest <<Test>>
+  class LocalDiskPersistenceTest <<Test>>
+}
+
+' ============================================================
+' İlişkiler — Abstract Factory
+' ============================================================
+BackendFactory <|.. InMemoryBackendFactory
+BackendFactory <|.. LocalDiskBackendFactory
+
+InMemoryBackendFactory ..> InMemoryAuthService : creates
+InMemoryBackendFactory ..> InMemoryMediaStorage : creates
+InMemoryBackendFactory ..> InMemoryRealtimeChannel : creates
+InMemoryBackendFactory ..> InMemoryRemoteDataSource : creates
+
+LocalDiskBackendFactory ..> LocalDiskAuthService : creates
+LocalDiskBackendFactory ..> LocalDiskMediaStorage : creates
+LocalDiskBackendFactory ..> LocalDiskRealtimeChannel : creates
+LocalDiskBackendFactory ..> LocalDiskRemoteDataSource : creates
+
+AuthService <|.. InMemoryAuthService
+AuthService <|.. LocalDiskAuthService
+BackendMediaStorage <|.. InMemoryMediaStorage
+BackendMediaStorage <|.. LocalDiskMediaStorage
+RealtimeChannel <|.. InMemoryRealtimeChannel
+RealtimeChannel <|.. LocalDiskRealtimeChannel
+RemoteDataSource <|.. InMemoryRemoteDataSource
+RemoteDataSource <|.. LocalDiskRemoteDataSource
+
+AuthService ..> BackendSession
+BackendMediaStorage ..> MediaKey
+BackendMediaStorage ..> StoredMedia
+BackendMediaStorage ..> MediaNotFoundException
+RealtimeChannel ..> RealtimeEvent
+RemoteDataSource ..> RemoteMediaRecord
+LocalDiskAuthService ..> DiskCodec
+LocalDiskMediaStorage ..> DiskCodec
+LocalDiskRealtimeChannel ..> DiskCodec
+LocalDiskRemoteDataSource ..> DiskCodec
+
+' ============================================================
+' İlişkiler — Adapter
+' ============================================================
+BackendMediaStorageAdapter ..|> DomainMediaStorage
+BackendMediaStorageAdapter "1" o-- "1" BackendMediaStorage : backend
+BackendMediaStorageAdapter ..> MediaKey : toMediaKey
+
+ExifInterfaceReader ..|> ExifReader
+BitmapImageSampler ..|> ImageSampler
+BitmapImageSampler --> DomainMediaStorage : download(storageKey)
+BitmapImageSampler ..> MediaItem
+BitmapImageSampler ..> LumaMatrix
+AndroidWebpThumbnailEncoder ..|> ThumbnailEncoder
+
+MediaStoreGalleryWriter ..> GalleryWriteRequest : alır
+MediaStoreGalleryWriter ..> GalleryWriteResult : döner
+MediaStoreGalleryWriter ..> GalleryIntegrityException : fırlatır
+
+WorkManagerScheduler ..|> CommandScheduler
+WorkManagerScheduler ..> CommandWorker : enqueueUniqueWork
+WorkManagerScheduler ..> CommandWorkerBridge : executor atar
+CommandWorker --> CommandWorkerBridge : executor
+CommandWorkerBridge --> CommandExecutor
+StoreCommandExecutor ..|> CommandExecutor
+
+' ============================================================
+' İlişkiler — DI / Room
+' ============================================================
+BackendModule ..> BackendFactory : sağlar
+BackendModule ..> LocalDiskBackendFactory : varsayılan aile
+BackendModule ..> BackendMediaStorageAdapter : sağlar
+BackendModule ..> DomainMediaStorage : sağlar
+AppModule ..> ExifInterfaceReader : sağlar
+AppModule ..> AndroidWebpThumbnailEncoder : sağlar
+RoomModule ..> OrtakGaleriDatabase : sağlar
+RoomModule ..> MediaCacheDao : sağlar
+RoomModule ..> UploadRecordDao : sağlar
+RoomModule ..> CommandDao : sağlar
+
+' ============================================================
+' İlişkiler — Contract testleri
+' ============================================================
+MediaStorageContractTest <|-- InMemoryMediaStorageContractTest
+MediaStorageContractTest <|-- LocalDiskMediaStorageContractTest
+InMemoryMediaStorageContractTest ..> InMemoryBackendFactory : SUT (storage)
+LocalDiskMediaStorageContractTest ..> LocalDiskBackendFactory : SUT (storage)
+
+BackendFactoryContractTest <|-- InMemoryBackendFamilyContractTest
+BackendFactoryContractTest <|-- LocalDiskBackendFamilyContractTest
+InMemoryBackendFamilyContractTest ..> InMemoryBackendFactory : SUT
+LocalDiskBackendFamilyContractTest ..> LocalDiskBackendFactory : SUT
+LocalDiskPersistenceTest ..> LocalDiskBackendFactory : aynı dizine yeni factory
+
+' ============================================================
+' Notlar
+' ============================================================
+note top of BackendFactory
+  «AbstractFactory»: uyumlu dört servis ailesi üretir:
+  auth, storage, realtime, remote. Seçim yalnızca :app/di/
+  BackendModule içindedir; :domain bu arayüzü bilmez.
+  BackendModule varsayılan olarak LocalDiskBackendFactory'yi
+  (filesDir/backend) bağlar; InMemoryBackendFactory test ailesidir.
+end note
+
+note bottom of InMemoryBackendFactory
+  Test ailesi: hızlı, cihaz/disk gerektirmez, bellek içi.
+  Contract testleri: InMemoryMediaStorageContractTest +
+  InMemoryBackendFamilyContractTest.
+end note
+
+note bottom of LocalDiskBackendFactory
+  Demo ailesi: internetsiz, dosya sistemi üzerinde kalıcı.
+  Yeni bir factory aynı dizinde önceki veriyi görür
+  (LocalDiskPersistenceTest). Aynı contract testleri bu aileye de
+  uygulanır: LocalDiskMediaStorageContractTest +
+  LocalDiskBackendFamilyContractTest.
+end note
+
+note right of BackendFactory
+  Opsiyonel Supabase ailesi (SupabaseBackendFactory) henüz kodda
+  yoktur; eklendiğinde aynı BackendFactory arayüzünü ve aynı
+  MediaStorageContractTest / BackendFactoryContractTest paketini
+  geçmek zorundadır. Rol kontrolü sunucuda RLS/policy ile yapılır (§10).
+end note
+
+note bottom of MediaStorageContractTest
+  Ortak sözleşme (iki aileye de uygulanır):
+  upload/put → download/get aynı baytlar; olmayan anahtar
+  MediaNotFoundException verir; deleteExpired süresi dolanları siler,
+  kalıcı (expiresAt == null) ve taze nesnelere dokunmaz; aynı anahtara
+  put idempotent upsert'tir; space izolasyonu ve savunma kopyaları.
+end note
+
+note bottom of BackendFactoryContractTest
+  Aileleri uçtan uca doğrular: auth (anonim misafir oturumu + TTL),
+  realtime (konu bazlı sıralı yayın, iptal edilen abone olay almaz),
+  remote (idempotent upsert + space listesi), factory'nin aynı servis
+  örneklerini döndürmesi.
+end note
+
+note right of ExifInterfaceReader
+  «Adapter»: androidx.exifinterface.media.ExifInterface →
+  domain ExifReader portu. ByteArray ham haliyle okunur;
+  EXIF çıkarımı orijinal baytları değiştirmez.
+  readFromUri API 29+ MediaStore.setRequireOriginal dener,
+  başarısızsa düz URI'ye düşer (spike S1 cihaz doğrulaması bekliyor).
+end note
+
+note right of BitmapImageSampler
+  «Adapter»: android.graphics.Bitmap → LumaMatrix.
+  Orijinal baytları domain MediaStorage üzerinden media.storageKey ile
+  indirir; Bitmap domain'e sızmaz. (Esnek faz F9 kalite kontrolleri.)
+end note
+
+note bottom of MediaStoreGalleryWriter
+  «Adapter»: MediaStore (scoped storage, minSdk 29) üzerinden orijinal
+  baytları galeriye yazar: IS_PENDING=1 → orijinal baytlar →
+  DATE_TAKEN → IS_PENDING=0; doğrulama açıksa geri okuyup SHA-256 ve
+  boyut karşılaştırır, uyuşmazlıkta kaydı siler ve GalleryIntegrityException
+  fırlatır. GPS/EXIF orijinalde korunur (S1 karar kapısı; cihaz testi bekliyor).
+  Not: ayrı bir GalleryWriter portu yoktur; sınıf şu an doğrudan
+  MediaStoreGalleryWriter olarak kullanılır.
+end note
+
+note bottom of BackendMediaStorageAdapter
+  «Adapter»: backend ailesinin suspend BackendMediaStorage'ını domain'in
+  senkron MediaStorage portuna bağlar. `spaces/<spaceId>/originals/<mediaId>`
+  ↔ MediaKey(spaceId, mediaId); çağrılar runBlocking ile köprülenir
+  (ana thread dışında çağrılmalı).
+end note
+
+note bottom of CommandWorker
+  «Worker»: WorkManager'ın başlattığı işçi. StoreCommandExecutor üzerinden
+  Command.execute() çalıştırır. Geçici hatada Result.retry() ve
+  runAttemptCount + 1 >= maxAttempts olunca Result.failure(); iptalde
+  NonCancellable bağlamda executor.cancel(commandId) çağrılır.
+  Retry YALNIZCA burada/WorkManager backoff'undadır.
+end note
+
+@enduml

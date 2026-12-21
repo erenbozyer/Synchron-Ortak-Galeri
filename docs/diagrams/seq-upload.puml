@@ -1,0 +1,130 @@
+@startuml seq-upload
+' Ortak Galeri — Yükleme akışı (T1.4 / G1.1)
+' Decorator hattı → StoragePolicy → kalıcılık → Observer bildirimi.
+' Retry YALNIZCA WorkManager'dadır; decorator zincirinde retry yoktur.
+' Katılımcı adları koddaki gerçek sınıflarla aynıdır.
+
+autonumber
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+actor "Üye / çağıran UI" as User
+participant "UploadMediaUseCase\n(«Facade»)" as UC
+participant "Clock\n(port)" as Clock
+participant "IdGenerator\n(port)" as Ids
+participant "MediaRepository\n(port)" as MediaRepo
+participant "«Decorator»\nThumbnailUploader" as Thumb
+participant "«Decorator»\nExifExtractingUploader" as Exif
+participant "«Decorator»\nChecksumUploader" as Checksum
+participant "«ConcreteComponent»\nRawUploader" as Raw
+participant "ExifReader\n(port)" as ExifReader
+participant "ThumbnailEncoder\n(port)" as ThumbEncoder
+participant "MediaStorage\n(domain port)" as Storage
+participant "«Strategy»\nStoragePolicy" as Policy
+participant "«ConcreteSubject»\nFolderChannel" as Channel
+participant "«Observer»\nabone" as Obs
+
+User -> UC : execute(space, name, bytes,\nmimeType, uploadedBy)
+activate UC
+
+UC -> Clock : now()
+Clock --> UC : now
+UC -> Ids : newId()
+Ids --> UC : mediaId (UUID)
+
+note over UC, MediaRepo
+  İdempotens: mediaId istemcide üretilir ve yüklemeden
+  ÖNCE MediaRepository.save(pending, space.id) ile kalıcı
+  kayda yazılır; anahtar mediaId + SHA-256'dır.
+  Orijinal baytlar değiştirilmez.
+end note
+
+UC -> MediaRepo : save(pending MediaItem,\nspace.id)
+MediaRepo --> UC : ack
+
+UC -> Thumb : upload(UploadRequest)
+note over Thumb, Raw
+  Zincir sırası (UploadPipeline.build):
+  ThumbnailUploader(ExifExtractingUploader(ChecksumUploader(RawUploader(storage))))
+  Her katman isteği inner.upload(request) ile içeri iletir. Checksum ve Exif
+  hesaplamayı içeriden ÖNCE yapar, dönüşte sonucu copy() ile zenginleştirir;
+  Thumbnail ise içeriden dönen orijinal sonuca thumbnail ekler.
+  Bu zincirde RetryUploader YOKTUR.
+end note
+activate Thumb
+Thumb -> Exif : upload(request)
+activate Exif
+
+Exif -> ExifReader : read(request.bytes)
+ExifReader --> Exif : Map<String,String>\n(hata olursa boş map)
+note right of Exif : «Decorator» EXIF'i içeriden çağırmadan önce okur;\nsonuç dönüşte `copy(exif = ...)` ile eklenir.\nOrijinal dosyaya yazmaz, baytları değiştirmez.
+
+Exif -> Checksum : upload(request)
+activate Checksum
+
+Checksum -> Checksum : Hashing.sha256Hex(request.bytes)
+note right of Checksum : «Decorator» SHA-256'yı içeriden çağırmadan önce üretir;\nsonuç dönüşte `copy(sha256 = ...)` ile eklenir.
+
+Checksum -> Raw : upload(request)
+activate Raw
+
+Raw -> Storage : upload("spaces/<spaceId>/originals/<mediaId>", bytes)
+activate Storage
+Storage --> Raw : storedKey (String)
+deactivate Storage
+Raw --> Checksum : MediaUploadResult(mediaId, storageKey, sizeBytes)
+deactivate Raw
+
+Checksum --> Exif : result.copy(sha256 = ...)
+deactivate Checksum
+Exif --> Thumb : result.copy(exif = ...)
+deactivate Exif
+
+Thumb -> ThumbEncoder : encode(request.bytes, maxThumbnailBytes = 50*1024)
+ThumbEncoder --> Thumb : thumbnailBytes? (null olabilir)
+alt thumbnailBytes != null
+  Thumb -> Storage : upload("<originalKey>.thumb.webp", thumbnailBytes)
+  Storage --> Thumb : storedThumbKey
+  note right of Thumb : «Decorator» thumbnail'ı ayrı anahtarla yükler;\nüretim/yükleme başarısızsa orijinal yine başarılıdır.
+end
+Thumb --> UC : MediaUploadResult(mediaId, storageKey, sizeBytes,\nsha256, exif, thumbnailBytes, thumbnailKey)
+deactivate Thumb
+UC -> MediaRepo : save(MediaItem(mediaId, ..., sha256, exif, thumbnailKey), space.id)
+MediaRepo --> UC : ack
+
+opt channel != null (Subject<FolderEvent>?)
+  UC -> Channel : notifyObservers(FolderEvent.MediaAdded(space.id, media))
+  Channel -> Obs : onEvent(event)
+  note right of Channel
+    «ConcreteSubject» → «Observer»: FolderChannel.subscribe ile
+    kayıtlı aboneler (testlerde galeri listesi ve rozet sayacı).
+    UI adaptörü Subject.asFlow() (callbackFlow + awaitClose) ve
+    ViewModel'ler Faz 3'te eklenecek; şu an kodda yok.
+  end note
+  Obs --> Channel : abonelik sürüyor
+end
+
+UC -> Policy : expiresAt(now, space)
+Policy --> UC : Instant? (K-1)
+note right of Policy
+  «Strategy»: TemporaryPolicy → FolderSpace: now+72h,
+  EventSpace: space.schedule.end+24h; PermanentArchive → null.
+  K-1: silme kararının tek otoritesi bu çağrıdır.
+end note
+
+UC --> User : UploadedMedia(media, expiresAt)
+deactivate UC
+
+note over UC, Storage
+  Gerçek kod notları (bilinçli sınırlar / henüz bağlanmamış noktalar):
+  - UploadMediaUseCase EventState.canUpload() çağırmaz; rol/durum
+    denetimi AccessControlProxy'nin storage'ı sarmasına bağlıdır.
+  - UploadMediaUseCase RealtimeChannel'a publish etmez; backend'in
+    realtime servisi ayrı bir servistir (Faz 3 entegrasyonu).
+  - Retry yalnızca WorkManager + CommandWorker'dadır (Result.retry(),
+    runAttemptCount/maxAttempts). CommandQueue/CommandScheduler/
+    WorkManagerScheduler altyapısı vardır; somut UploadCommand ve
+    yükleme kuyruğuna bağlanması henüz kodda yoktur.
+end note
+
+@enduml

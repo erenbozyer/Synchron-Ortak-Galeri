@@ -1,0 +1,135 @@
+@startuml seq-preview-original
+' Ortak Galeri — Önizleme gezinme ve orijinal indirme (T1.4 / G1.1)
+' Proxy: OriginalMediaProxy (virtual + caching) → MediaStorage;
+' AccessControlProxy (protection) storage'ı sararsa rol/durum denetimi yapar.
+' Galeri listesinde yalnızca thumbnail kullanılır; orijinal yalnızca istenince indirilir.
+
+autonumber
+skinparam shadowing false
+skinparam sequenceMessageAlign center
+
+actor "Üye / Misafir" as User
+participant "UI / çağıran\n(presentation)" as UI
+participant "«Proxy (Virtual+Caching)»\nOriginalMediaProxy" as OMP
+participant "MediaCacheDao\n(«DAO»)" as CacheDao
+participant "PartFileStore\n(«Helper»)" as PartStore
+participant "«Proxy (Protection)»\nAccessControlProxy" as ACP
+participant "AccessControlPolicy" as Policy
+participant "MediaStorage\n(domain port)" as Store
+participant "«Adapter»\nMediaStoreGalleryWriter" as Writer
+
+== Galeri listesi: yalnızca thumbnail ==
+User -> UI : albümü / etkinlik odasını aç
+UI -> OMP : thumbnail(media)
+activate OMP
+OMP -> CacheDao : byId(media.id)
+CacheDao --> OMP : MediaCacheEntity? (thumbnailLocalPath)
+
+alt yerel thumbnail dosyası var
+  OMP --> UI : cachedBytes
+  note right of OMP : önbellek hit → MediaStorage.download çağrılmaz;\norijinal hiç tetiklenmez.
+else yerel thumbnail yok
+  OMP -> Store : download(remoteKey = row.thumbnailRemoteKey\n?: media.thumbnailKey)
+  note right of Store
+    remoteKey null ise veya download hata verirse thumbnail() null döner
+    (placeholder). Bu katman AccessControlProxy ise download için rol +
+    EventState.canDownload() denetimi yapılır.
+  end note
+  Store --> OMP : thumbnail bytes
+  OMP -> CacheDao : insertIgnore(row) (gerekirse)
+  OMP -> PartStore : begin(target)\nopenPartOutput(part).write(bytes)\ncommit(part, target)
+  PartStore --> OMP : committed File
+  OMP -> CacheDao : setThumbnail(mediaId, localPath,\nremoteKey, updatedAtEpochMs)
+  OMP --> UI : bytes
+end
+deactivate OMP
+UI --> User : hızlı galeri görünümü (thumbnail)
+note over UI, Store
+  «Proxy (Virtual)»: galeri listesi açılırken orijinal dosya indirilmez.
+  Orijinal yalnızca tam ekran/indirme isteğiyle gelir.
+end note
+
+== Tam ekran önizleme / orijinal isteği ==
+User -> UI : fotoğrafa dokun (tam ekran)
+UI -> OMP : original(media)
+activate OMP
+OMP -> CacheDao : byId(media.id)
+CacheDao --> OMP : MediaCacheEntity? (originalLocalPath,\noriginalCachedSha256, sha256)
+
+alt originalLocalPath var ve dosya geçerli
+  OMP -> OMP : Hashing.sha256Hex(cachedBytes)\nSHA-256 beklenenle uyumlu mu?
+  alt uyumlu (veya beklenen hash yok)
+    OMP --> UI : cachedBytes
+    note right of OMP : önbellek hit → yeni ağ indirmesi yok (caching).
+  else bozuk/bayat kopya
+    OMP -> OMP : cached.delete()
+    OMP -> CacheDao : evictOriginal(media.id, nowMs)
+  end
+end
+
+alt önbellekten dönülmediyse
+  alt AccessControlProxy araya bağlıysa
+    OMP -> ACP : download(media.storageKey)
+    ACP -> Policy : requireDownload(role, eventState)
+    alt izin yok (Scheduled/Expired veya DOWNLOAD'suz rol)
+      Policy --> ACP : AccessDeniedException
+      ACP --> OMP : AccessDeniedException
+      note right of ACP : «Proxy (Protection)»: rol + EventState\n(Ended indirmeye açık, Expired kapalı).\nGerçek güvenlik değildir; sunucuda RLS gerekir (§10).
+    else izin var
+      ACP -> Store : delegate.download(media.storageKey)
+      Store --> ACP : bytes
+      ACP --> OMP : bytes
+    end
+  else doğrudan MediaStorage
+    OMP -> Store : download(media.storageKey)
+    Store --> OMP : bytes (orijinal, değiştirilmemiş)
+  end
+
+  OMP -> OMP : actualSha = Hashing.sha256Hex(bytes)\nexpectedSha != null && actualSha != expectedSha\n→ MediaIntegrityException
+  OMP -> CacheDao : insertIgnore(row) (gerekirse)
+  OMP -> PartStore : begin(target)\nopenPartOutput(part).write(bytes)\ncommit(part, target)
+  PartStore --> OMP : committed File
+  OMP -> CacheDao : setOriginalCached(mediaId, localPath,\nsha256, cachedAtEpochMs, updatedAtEpochMs)
+  OMP --> UI : bytes
+end
+deactivate OMP
+UI --> User : tam ekran orijinal
+note over OMP, Store
+  «Proxy (Virtual + Caching)»: istenmeden indirmez. Hatalı/yarım
+  sonuç önbelleğe yazılmaz; PartFileStore .part dosyasını abort/cleanup
+  ile temizler. OriginalMediaProxy ayrı bir MediaStorage uygulaması
+  değildir; MediaStorage'ı saran somut bir proxy sınıfıdır.
+end note
+
+== Telefon galerisine kaydetme ==
+User -> UI : "Galeriye kaydet"
+UI -> OMP : originalToFile(media, targetFile)
+activate OMP
+OMP -> OMP : original(media) (yukarıdaki akış)
+note right of PartStore : originalToFile hedefin ebeveyni için\nyeni bir PartFileStore(parent) kullanır.
+OMP -> PartStore : begin(targetFile)\nopenPartOutput(part).write(bytes)\ncommit(part, targetFile)
+PartStore --> OMP : targetFile
+OMP --> UI : targetFile (orijinal baytlar)
+deactivate OMP
+
+UI -> Writer : writeOriginal(GalleryWriteRequest(\ndisplayName, mimeType, bytes, dateTaken))
+activate Writer
+Writer -> Writer : MediaStore insert\nIS_PENDING=1
+Writer -> Writer : openOutputStream → orijinal baytlar\nDATE_TAKEN = dateTaken ?: Clock.now()
+Writer -> Writer : update IS_PENDING=0
+opt verifyReadBack (varsayılan true)
+  Writer -> Writer : geri oku → SHA-256 + SIZE karşılaştır\nuyuşmazlıkta kaydı sil + GalleryIntegrityException
+end
+Writer --> UI : GalleryWriteResult(uri, displayName,\nmimeType, sizeBytes, sha256, dateTakenEpochMs)
+deactivate Writer
+UI --> User : "galeriye kaydedildi" (dosya/URI)
+
+note over Writer, Store
+  Cihaza kaydedilen kopya, sunucudaki süreli kopya silindiğinde SİLİNMEZ (§10).
+  Sunucudaki silme K-1: StoragePolicy.expiresAt + ExpireSweeper (bkz. seq-event-end).
+  Cihazdaki kopya kullanıcıya aittir; kullanıcı kendi galerisinden silebilir.
+  MediaStoreGalleryWriter şu an ayrı bir GalleryWriter portu uygulamaz;
+  sınıf doğrudan çağrılır (Adapter rolü).
+end note
+
+@enduml

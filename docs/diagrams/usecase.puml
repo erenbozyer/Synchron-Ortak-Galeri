@@ -1,0 +1,111 @@
+@startuml usecase
+' Ortak Galeri — asgari kapsam kullanım senaryoları (T0.3 / G1.1)
+' Aktörler: Üye, Yönetici, Misafir, Zamanlayıcı (sistem)
+' F1: UC1, UC2, UC6, UC10, UC11
+' F2: UC8, UC9, UC13
+' F3: UC12, UC14 (K-1)
+' F4: UC3, UC4
+' F5: UC5, UC7
+
+left to right direction
+skinparam packageStyle rectangle
+skinparam shadowing false
+
+actor "Üye" as Member
+actor "Yönetici" as Admin
+actor "Misafir" as Guest
+actor "Zamanlayıcı\n(sistem)" as Timer
+
+Admin --|> Member
+
+rectangle "Ortak Galeri (asgari kapsam)" {
+  usecase "Klasör Oluştur" as UC1
+  usecase "Alt Albüm Oluştur" as UC2
+  usecase "Fotoğraf Yükle" as UC3
+  usecase "EXIF Oku" as UC4
+  usecase "Önizleme Üret\n(thumbnail)" as UC5
+  usecase "Galeriyi Görüntüle" as UC6
+  usecase "Orijinali İndir ve\nGaleriye Kaydet" as UC7
+  usecase "Etkinlik Başlat" as UC8
+  usecase "Etkinlik Odasına\nKodla Katıl" as UC9
+  usecase "Üye Davet Et /\nKatılım Kodu Üret" as UC10
+  usecase "Üye Rollerini Yönet" as UC11
+  usecase "Depolama Modu Seç" as UC12
+  usecase "Etkinlik Durumunu Uzlaştır" as UC13
+  usecase "Süresi Dolanları Temizle" as UC14
+}
+
+' --- Aktör ↔ use case ---
+Member --> UC3
+Member --> UC6
+Member --> UC7
+
+Admin --> UC1
+Admin --> UC2
+Admin --> UC8
+Admin --> UC10
+Admin --> UC11
+
+Guest --> UC3
+Guest --> UC6
+Guest --> UC7
+Guest --> UC9
+
+Timer --> UC13
+Timer --> UC14
+
+' --- <<include>> ilişkileri ---
+UC3 ..> UC4 : <<include>>
+UC3 ..> UC5 : <<include>>
+UC1 ..> UC12 : <<include>>
+UC8 ..> UC12 : <<include>>
+
+' --- Notlar ---
+note right of UC3
+  «Decorator» zinciri:
+  ThumbnailUploader(ExifExtractingUploader(ChecksumUploader(RawUploader)))
+  Orijinal baytlar değişmez.
+  Retry yalnızca WorkManager'da.
+end note
+
+note right of UC9
+  Misafir anonim (cihaz bazlı geçici kimlik).
+  Kod: 6 hane, kısa ömür, kullanım sınırı,
+  yanlış deneme sınırı, iptal edilebilir (§10).
+  Etkinlik bitince kimlik geçersiz olur.
+  Katılım kodu akışı henüz kodda yok (Faz 3 hedefi);
+  anonim oturum AuthService.signInAsGuest ile mevcut.
+end note
+
+note bottom of UC10
+  Yönetici işlemi; kod üretimi, TTL,
+  tek/çok kullanımlık, iptal. Henüz kodda yok (Faz 3 hedefi).
+end note
+
+note right of UC7
+  «Proxy» AccessControlProxy (protection) ve
+  OriginalMediaProxy (virtual + caching). Galeride yalnızca thumbnail;
+  orijinal istenince indirilir. .part → rename.
+end note
+
+note bottom of UC13
+  «State» EventState.advance(now, schedule) saf;
+  ReconcileEventsUseCase açılışta/ön planda çalışır.
+  WorkManager periyodik işi ≥ 15 dk, en iyi çaba.
+end note
+
+note bottom of UC14
+  K-1: Silme kararının tek otoritesi
+  StoragePolicy.expiresAt(uploadedAt, space).
+  TemporaryPolicy: klasör uploadedAt+72h,
+  etkinlik end+24h. PermanentArchive: null.
+  EventState.Expired silmez, yalnızca erişimi kapatır.
+end note
+
+note bottom of Member
+  Üye rolleri: ADMIN / UPLOADER / VIEWER.
+  VIEWER yükleyemez/silemez; Admin üye yönetir.
+  Yönetici, ADMIN rolündeki üyedir.
+end note
+
+@enduml

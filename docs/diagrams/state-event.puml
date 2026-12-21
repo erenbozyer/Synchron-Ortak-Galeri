@@ -1,0 +1,97 @@
+@startuml state-event
+' Ortak Galeri — Etkinlik yaşam döngüsü (State) + K-1 silme kuralı (T1.2 / G1.1)
+' Geçişler EventState.advance(now, schedule) saf fonksiyonuyla hesaplanır; now = Clock.now().
+' Sınıf/durum adları domain/state/EventState.kt ile birebir aynıdır.
+
+skinparam shadowing false
+hide empty description
+
+state "Scheduled" as Scheduled
+Scheduled : canUpload() = false
+Scheduled : canDownload() = false
+
+state "Active" as Active
+Active : canUpload() = true
+Active : canDownload() = true
+
+state "Ended" as Ended
+Ended : canUpload() = false
+Ended : canDownload() = true (salt-okunur)
+
+state "Expired" as Expired
+Expired : canUpload() = false
+Expired : canDownload() = false
+
+[*] --> Scheduled : Event oluşturuldu\n(Event.state = Scheduled)
+
+Scheduled --> Scheduled : now < start
+Scheduled --> Active : now >= start && now < end\n(ve isExpired(now) == false)
+Scheduled --> Ended : now >= end &&\n!schedule.isExpired(now)\n(ör. cihaz kapalıyken atlama;\nexpiresAt == null ise daima Ended)
+Scheduled --> Expired : schedule.isExpired(now)\n(expiresAt != null && now >= expiresAt;\ncihaz kapalıyken doğrudan atlama)
+
+Active --> Active : start <= now < end &&\n!isExpired(now)
+Active --> Scheduled : now < start\n(normal saatte geri gitmez;\nsadece saf fonksiyon)
+Active --> Ended : now >= end &&\n!schedule.isExpired(now)
+Active --> Expired : schedule.isExpired(now)
+
+Ended --> Ended : now < expiresAt\n(veya expiresAt == null)
+Ended --> Expired : schedule.isExpired(now)\n(expiresAt != null && now >= expiresAt)
+
+Expired --> Expired : her zaman (terminat)
+
+note right of Scheduled
+  «ConcreteState» / object Scheduled
+  schedule.start ve schedule.end kapsayıcı sınırlardır:
+  now == start → Active; now == end → Ended (isExpired değilse).
+  Scheduled.advance önce isExpired kontrol eder; bu yüzden
+  cihaz kapalıyken süre dolduysa ilk açılışta doğrudan Expired'a atlar.
+end note
+
+note bottom of Ended
+  «ConcreteState» / object Ended
+  TemporaryPolicy: schedule.expiresAt = end + 24h → end'de Ended,
+  expiresAt'te Expired olur.
+  PermanentArchive: expiresAt == null → Expired HİÇ olmaz; etkinlik
+  Ended'da kalır (arşiv). EventSchedule.init expiresAt >= end şartını koyar.
+end note
+
+note right of Expired
+  «ConcreteState» / object Expired
+  K-1: now >= schedule.expiresAt olduğunda salt-okunur durumdur.
+  schedule.expiresAt, EventSchedule oluşturulurken aynı StoragePolicy'den
+  (StoragePolicy.eventExpiresAt(end)) türetilir:
+  TemporaryPolicy → end + 24h; PermanentArchive → null.
+  Erişimi kapatır ve UI'da gösterir; DOSYA SİLMEZ.
+  Silmeyi EventState değil ExpireSweeper yapar.
+end note
+
+note as K1
+  K-1 — Silme kuralı:
+  StoragePolicy.expiresAt(uploadedAt, space) TEK OTORİTEDİR.
+  - TemporaryPolicy, FolderSpace: uploadedAt + 72 saat
+  - TemporaryPolicy, EventSpace: schedule.end + 24 saat
+  - PermanentArchive: null → asla silinmez
+  ExpireSweeper: now >= expiresAt ise MediaStorage.delete(storageKey),
+  varsa thumbnailKey silinir ve MediaRepository.delete(mediaId) çağrılır.
+  Klasörler (FolderSpace) EventState kullanmaz; süreli klasörde silme
+  yalnızca StoragePolicy + ExpireSweeper ile olur.
+  Gerçek backend'de silmenin asıl sahibi sunucu tarafıdır (cron/lifecycle);
+  istemci ExpireSweeper en iyi çaba yardımcısıdır.
+  Cihazlara indirilen/kaydedilen kopyalar sunucudaki silinmeyle silinmez (§10).
+end note
+
+note as Triggers
+  Geçişler yalnızca saf hesapla yapılır:
+  EventState.advance(now, schedule) ve EventState.resolve(now, schedule).
+  now her yerde Clock portundan gelir; state içinde yan etki yoktur.
+  EventLifecycleService.sync(event): geçişte EventRepository.save ve
+  EventNotifier.onStateChanged çağırır; sonuç Expired ise ExpireSweeper.sweep
+  çağırır. ReconcileEventsUseCase.reconcile(), uygulama açılışında ve
+  ön plana dönüşte EventRepository.findAll üzerinden sync'i çalıştırır.
+  Periyodik WorkManager işi (en az 15 dk, Doze gecikmeleri) en iyi çaba
+  yardımcısıdır; asıl doğruluk açılış/ön plan uzlaştırmasıdır.
+  Cihaz kapalıyken süre dolduysa ilk açılışta doğrudan Ended veya
+  Expired'a atlanır.
+end note
+
+@enduml
