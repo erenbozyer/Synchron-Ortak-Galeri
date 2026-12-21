@@ -5,8 +5,8 @@ import com.example.ortakgaleri.domain.model.MediaItem
 import com.example.ortakgaleri.domain.observer.FolderChannel
 import com.example.ortakgaleri.domain.observer.FolderEvent
 import java.time.Instant
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -79,10 +79,11 @@ class RealtimeAdaptersTest {
         val stream = FolderEventStream(channel, factory.realtime())
         val event = FolderEvent.MediaRemoved("s1", "m1")
 
-        // UNDISPATCHED registers the local Subject subscription before the event is fired.
-        val deferred = async(start = CoroutineStart.UNDISPATCHED) {
+        // Let merge() register both local Subject and realtime collectors first.
+        val deferred = async {
             stream.observe("s1").first()
         }
+        delay(100)
         channel.notifyObservers(event)
 
         assertEquals(event, withTimeout(5_000) { deferred.await() })
