@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Klasör senkron ikonu">
+  <defs>
+    <linearGradient id="bg4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FAF7F2"/>
+      <stop offset="1" stop-color="#EFE9DE"/>
+    </linearGradient>
+    <linearGradient id="folder4" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#2A62F0"/>
+      <stop offset="1" stop-color="#1B3FB0"/>
+    </linearGradient>
+    <filter id="shadow4" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#1B2A5B" flood-opacity="0.18"/>
+    </filter>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg4)"/>
+
+  <!-- Dışarı süzülen fotoğraflar -->
+  <g transform="rotate(-8 220 170)">
+    <rect x="166" y="106" width="112" height="120" rx="16" fill="#FFFFFF" stroke="#1B2A5B" stroke-opacity="0.08" stroke-width="3"/>
+    <circle cx="246" cy="136" r="10" fill="#FFB84D"/>
+    <path d="M172 210 L206 172 L226 192 L242 174 L272 210 Z" fill="#2EC4A6"/>
+  </g>
+  <g transform="rotate(7 306 160)">
+    <rect x="252" y="96" width="112" height="120" rx="16" fill="#FFFFFF" stroke="#1B2A5B" stroke-opacity="0.08" stroke-width="3"/>
+    <circle cx="332" cy="126" r="10" fill="#FF8A5B"/>
+    <path d="M258 200 L292 162 L312 182 L328 164 L358 200 Z" fill="#1E4FD8"/>
+  </g>
+
+  <!-- Klasör -->
+  <g filter="url(#shadow4)">
+    <rect x="104" y="152" width="150" height="72" rx="26" fill="url(#folder4)"/>
+    <rect x="104" y="188" width="304" height="192" rx="30" fill="url(#folder4)"/>
+  </g>
+  <rect x="130" y="222" width="120" height="10" rx="5" fill="#FFFFFF" opacity="0.28"/>
+  <rect x="130" y="248" width="84" height="10" rx="5" fill="#FFFFFF" opacity="0.18"/>
+
+  <!-- Senkron rozeti -->
+  <circle cx="398" cy="352" r="58" fill="#FAF7F2"/>
+  <path d="M418 317.4 A40 40 0 1 1 367.4 326.3" fill="none" stroke="#2EC4A6" stroke-width="16" stroke-linecap="round"/>
+  <polygon points="381,309 370,343 350,325" fill="#2EC4A6"/>
+</svg>

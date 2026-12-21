@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Ortak Galeri</string>
+    <string name="app_name">Synchron Ortak Galeri</string>
     <string name="folders_title">Klasörlerim</string>
     <string name="folders_empty">Henüz bir klasör yok.</string>
 </resources>

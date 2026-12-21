@@ -1,4 +1,4 @@
-# Ortak Galeri
+# Synchron Ortak Galeri
 
 Arkadaş grupları için ortak fotoğraf galerisi ve etkinlik paylaşım uygulaması.
 Native Android (Kotlin + Jetpack Compose + Material 3). Tasarım kalıpları ve mimari

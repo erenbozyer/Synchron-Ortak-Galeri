@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Paylaşılan albüm ikonu">
+  <defs>
+    <linearGradient id="bg1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#14B8A6"/>
+      <stop offset="0.52" stop-color="#1B7F9E"/>
+      <stop offset="1" stop-color="#2B2D6E"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="0.22" cy="0.16" r="0.72">
+      <stop offset="0" stop-color="#8CFFE6" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#8CFFE6" stop-opacity="0"/>
+    </radialGradient>
+    <clipPath id="cardClip">
+      <rect x="136" y="176" width="240" height="184" rx="28"/>
+    </clipPath>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg1)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glow1)"/>
+
+  <!-- Senkron halkası -->
+  <g fill="none" stroke="#FFC46B" stroke-width="16" stroke-linecap="round">
+    <path d="M80 256 A176 176 0 0 1 432 256"/>
+    <path d="M432 308 A176 176 0 0 1 80 308"/>
+  </g>
+  <polygon points="412,244 452,244 432,288" fill="#FFC46B"/>
+  <polygon points="100,320 60,320 80,276" fill="#FFC46B"/>
+
+  <!-- Arka fotoğraf -->
+  <rect x="150" y="150" width="230" height="176" rx="26" fill="#FFFFFF" opacity="0.30"
+        transform="rotate(-9 265 238)"/>
+
+  <!-- Ön fotoğraf -->
+  <g transform="rotate(4 256 268)">
+    <rect x="136" y="176" width="240" height="184" rx="28" fill="#FFFFFF"/>
+    <g clip-path="url(#cardClip)">
+      <circle cx="326" cy="222" r="18" fill="#FFB84D"/>
+      <path d="M136 334 L212 250 L258 296 L300 262 L376 334 Z" fill="#1B7F9E"/>
+      <path d="M136 342 L196 282 L238 322 L282 278 L336 336 L376 342 Z" fill="#14B8A6"/>
+    </g>
+    <rect x="136" y="176" width="240" height="184" rx="28" fill="none"
+          stroke="#0E3B52" stroke-opacity="0.10" stroke-width="4"/>
+  </g>
+</svg>

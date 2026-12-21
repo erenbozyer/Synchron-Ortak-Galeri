@@ -59,7 +59,7 @@ fun EntryScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Spacer(Modifier.height(24.dp))
-            Text("Ortak Galeri", style = MaterialTheme.typography.headlineMedium)
+            Text("Synchron Ortak Galeri", style = MaterialTheme.typography.headlineMedium)
             Text(
                 text = "Etkinlik fotoğraflarını tek yerde toplayın",
                 style = MaterialTheme.typography.bodyMedium,

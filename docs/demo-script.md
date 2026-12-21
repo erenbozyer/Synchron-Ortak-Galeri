@@ -1,4 +1,4 @@
-# Ortak Galeri — Demo Senaryosu
+# Synchron Ortak Galeri — Demo Senaryosu
 
 > Kısa, uygulanabilir 3 akışlı demo. Kod ve mevcut tasarım belgeleri değiştirilmez;
 > kalıp kanıtları `docs/pattern-decisions.md` ile eşleşir.

@@ -20,7 +20,7 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "ortak-galeri"
+rootProject.name = "synchron-ortak-galeri"
 
 // :domain is a pure Kotlin/JVM module (no Android dependencies can compile against it).
 // :app depends on :domain; dependencies only point inwards (app -> domain).

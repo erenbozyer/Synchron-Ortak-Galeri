@@ -1,4 +1,4 @@
-# Ortak Galeri — Tasarım Kalıbı Kararları ve İzlenebilirlik
+# Synchron Ortak Galeri — Tasarım Kalıbı Kararları ve İzlenebilirlik
 
 > **Durum:** Faz 1 tasarım dokümanı; koddaki gerçek sınıf adlarıyla hizalanmıştır.
 > **Kaynak:** `ortak-galeri-yol-haritasi.md` §6 (kalıp haritası), §7 (tasarım notları), §8 (diyagram planı).

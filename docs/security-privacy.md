@@ -1,4 +1,4 @@
-# Ortak Galeri — Güvenlik ve Gizlilik Taslağı
+# Synchron Ortak Galeri — Güvenlik ve Gizlilik Taslağı
 
 > **Durum:** Tasarım/güvenlik taslağı (Faz 1). Kodda karşılığı olan sınıflar ve henüz
 > uygulanmamış kontroller açıkça ayrılmıştır. Yol haritası §10'daki maddelerin tamamı bu

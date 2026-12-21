@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="S fotoğraf monogram ikonu">
+  <defs>
+    <linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF6B6B"/>
+      <stop offset="0.55" stop-color="#FF8A5B"/>
+      <stop offset="1" stop-color="#FFB84D"/>
+    </linearGradient>
+    <radialGradient id="glow2" cx="0.75" cy="0.18" r="0.7">
+      <stop offset="0" stop-color="#FFE7B0" stop-opacity="0.65"/>
+      <stop offset="1" stop-color="#FFE7B0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg2)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glow2)"/>
+
+  <!-- Fotoğraf çerçevesiyle kesişen S -->
+  <path d="M326 168 C326 122 282 100 240 112 C196 124 182 174 222 198 C256 218 326 210 332 258 C338 304 300 338 254 334 C218 331 190 314 184 288"
+        fill="none" stroke="#FFFFFF" stroke-width="46" stroke-linecap="round"/>
+
+  <!-- Ortadaki fotoğraf karosu -->
+  <g transform="rotate(-6 256 244)">
+    <rect x="212" y="200" width="88" height="88" rx="22" fill="#1B2A5B"/>
+    <circle cx="278" cy="226" r="9" fill="#FFC46B"/>
+    <path d="M218 276 L248 244 L264 260 L278 246 L298 276 Z" fill="#7FFFE0"/>
+  </g>
+
+  <!-- Parıltı -->
+  <path d="M392 132 l9 22 l22 9 l-22 9 l-9 22 l-9 -22 l-22 -9 l22 -9 z"
+        fill="#FFFFFF" opacity="0.85"/>
+</svg>

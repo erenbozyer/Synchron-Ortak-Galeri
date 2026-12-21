@@ -1,4 +1,4 @@
-# Ortak Galeri — Proje Yol Haritası (Final)
+# Synchron Ortak Galeri — Proje Yol Haritası (Final)
 
 > **Bu dosya nasıl kullanılır:** Repo'ya `docs/ROADMAP.md` olarak koy. Masaüstü uygulamasında sohbete `@docs/ROADMAP.md` ile ekleyip hangi görevi istediğini yaz.
 > Örnek: `@docs/ROADMAP.md Faz 2'yi (T2.1–T2.5) uygula.`

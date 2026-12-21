@@ -1,4 +1,4 @@
-# Ortak Galeri — Kullanıcı Hikâyeleri
+# Synchron Ortak Galeri — Kullanıcı Hikâyeleri
 
 > **Durum:** T0.2 taslağı (Faz 0). Bu belge, `ortak-galeri-yol-haritasi.md` §2'deki **asgari teslim**
 > çizgisini (F1–F5) kullanıcı gözünden tarif eder. Kalıp adları ve sınıf adları yol haritası §4/§6/§7

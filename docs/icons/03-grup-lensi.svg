@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Grup lensi ikonu">
+  <defs>
+    <linearGradient id="bg3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#111B3A"/>
+      <stop offset="1" stop-color="#0B1226"/>
+    </linearGradient>
+    <radialGradient id="glow3" cx="0.5" cy="0.5" r="0.62">
+      <stop offset="0" stop-color="#2EC4A6" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#2EC4A6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="hex3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2EC4A6" stop-opacity="0.30"/>
+      <stop offset="1" stop-color="#1E4FD8" stop-opacity="0.35"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="512" height="512" rx="112" fill="url(#bg3)"/>
+  <rect width="512" height="512" rx="112" fill="url(#glow3)"/>
+
+  <!-- Lens halkaları -->
+  <circle cx="256" cy="256" r="170" fill="none" stroke="#2EC4A6" stroke-width="14"/>
+  <circle cx="256" cy="256" r="148" fill="none" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="3"/>
+
+  <!-- Diyafram altıgeni -->
+  <polygon points="374,256 315,358 197,358 138,256 197,154 315,154"
+           fill="url(#hex3)" stroke="#2EC4A6" stroke-width="6"/>
+
+  <!-- Grup silueti -->
+  <g fill="#FFFFFF">
+    <circle cx="228" cy="238" r="17"/>
+    <path d="M196 296 a32 32 0 0 1 64 0 z"/>
+    <circle cx="286" cy="238" r="17"/>
+    <path d="M254 296 a32 32 0 0 1 64 0 z"/>
+  </g>
+</svg>
