@@ -9,6 +9,7 @@ data class RemoteMediaRecord(
     val contentType: String,
     val sizeBytes: Long,
     val uploadedAt: Instant,
+    val uploadedBy: String? = null,
     val expiresAt: Instant?,
 )
 

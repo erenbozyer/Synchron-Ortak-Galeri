@@ -69,6 +69,7 @@ class BackendMediaRepository(
             contentType = media.mimeType,
             sizeBytes = media.sizeBytes,
             uploadedAt = media.uploadedAt,
+            uploadedBy = media.uploadedBy,
             expiresAt = null,
         )
 
@@ -92,6 +93,7 @@ class BackendMediaRepository(
             storageKey = storageKey,
             thumbnailKey = thumbnailKey,
             uploadedAt = record.uploadedAt,
+            uploadedBy = record.uploadedBy,
             spaceId = spaceId,
         )
     }

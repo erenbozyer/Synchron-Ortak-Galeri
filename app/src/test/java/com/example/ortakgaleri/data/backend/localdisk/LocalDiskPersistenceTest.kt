@@ -75,7 +75,7 @@ class LocalDiskPersistenceTest {
     @Test
     fun `remote records survive restart`() = runTest {
         val dir = tempFolder.newFolder("backend")
-        val record = RemoteMediaRecord(key, "Tatil 1.jpg", "image/jpeg", bytes.size.toLong(), currentTime, expiresAt)
+        val record = RemoteMediaRecord(key, "Tatil 1.jpg", "image/jpeg", bytes.size.toLong(), currentTime, expiresAt = expiresAt)
         LocalDiskBackendFactory(dir, clock).remote().upsert(record)
 
         val second = LocalDiskBackendFactory(dir, clock)
@@ -106,7 +106,7 @@ class LocalDiskPersistenceTest {
         val factory = LocalDiskBackendFactory(dir, clock)
         factory.storage().put(key, bytes, "image/jpeg", expiresAt)
         factory.storage().put(MediaKey("space-beta", "m9"), bytes, "image/jpeg")
-        factory.remote().upsert(RemoteMediaRecord(key, "Tatil 1.jpg", "image/jpeg", bytes.size.toLong(), currentTime, expiresAt))
+        factory.remote().upsert(RemoteMediaRecord(key, "Tatil 1.jpg", "image/jpeg", bytes.size.toLong(), currentTime, expiresAt = expiresAt))
         factory.auth().signInAsGuest("Ayse")
 
         val leftovers = dir.walkTopDown().filter { it.isFile && it.name.endsWith(".part") }.toList()

@@ -72,6 +72,7 @@ internal class LocalDiskRemoteDataSource(
         DiskCodec.encode(record.contentType),
         record.sizeBytes.toString(),
         record.uploadedAt.toEpochMilli().toString(),
+        record.uploadedBy?.let(DiskCodec::encode) ?: "",
         record.expiresAt?.toEpochMilli()?.toString() ?: "",
     ).joinToString(separator = "\t")
 
@@ -88,13 +89,14 @@ internal class LocalDiskRemoteDataSource(
                 contentType = DiskCodec.decode(parts[3]),
                 sizeBytes = parts[4].toLong(),
                 uploadedAt = Instant.ofEpochMilli(parts[5].toLong()),
-                expiresAt = parts[6].takeIf { it.isNotEmpty() }?.let { Instant.ofEpochMilli(it.toLong()) },
+                uploadedBy = parts[6].takeIf { it.isNotEmpty() }?.let(DiskCodec::decode),
+                expiresAt = parts[7].takeIf { it.isNotEmpty() }?.let { Instant.ofEpochMilli(it.toLong()) },
             )
         }.getOrNull()
     }
 
     private companion object {
         const val RECORDS_FILE_NAME = "records.tsv"
-        const val FIELD_COUNT = 7
+        const val FIELD_COUNT = 8
     }
 }
